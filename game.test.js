@@ -138,6 +138,59 @@ beforeAll(() => {
   appCode = APP_SOURCE;
 });
 
+describe('custom card core', () => {
+  const input = { name: '  Test Player  ', position: 'ST', pace: 80, shooting: 80,
+    passing: 80, dribbling: 80, defense: 80, artwork: 'data:image/png;base64,YWJj' };
+
+  test('validates bounds, positions, names and encoded artwork', () => {
+    const { api } = freshApp();
+    expect(api.validateCustomCard(input).ok).toBe(true);
+    for (const patch of [{ name: ' ' }, { name: '<script>' }, { name: 'x'.repeat(41) },
+      { position: 'invalid' }, { pace: 49 }, { pace: 85.5 }, { pace: 85, defense: 85 },
+      { artwork: 'data:image/svg+xml;base64,YWJj' }, { artwork: 'data:image/png;base64,!!!!' },
+      { artwork: 'data:image/png;base64,' + 'A'.repeat(300000) }]) {
+      expect(api.validateCustomCard({ ...input, ...patch }).ok).toBe(false);
+    }
+  });
+
+  test('charges exact funds, saves and reloads custom identity and art', () => {
+    const storage = makeStorage();
+    const { api } = loadApp(storage);
+    api.state.coins = 250000;
+    const result = api.createCustomCard(input);
+    expect(result.ok).toBe(true);
+    expect(result.card.name).toBe('Test Player');
+    expect(result.card.overall).toBe(api.deriveOverall(result.card, 'ST'));
+    expect(result.card.currentPrice).toBe(api.basePriceFor(result.card.overall));
+    expect(api.state.coins).toBe(0);
+    expect(api.createCustomCard(input).ok).toBe(false);
+    const reloaded = loadApp(storage).api;
+    expect(reloaded.loadState()).toBe(true);
+    expect(reloaded.state.collection.find((c) => c.id === result.card.id).artwork).toBe(input.artwork);
+    expect(reloaded.normalizeCard({ ...result.card, artwork: 'bad' }).custom).toBe(true);
+    expect(reloaded.normalizeCard({ ...result.card, artwork: 'bad' }).artwork).toBeUndefined();
+  });
+
+  test('failed storage write leaves state unchanged and outgoing mutations reject custom cards', () => {
+    const storage = makeStorage();
+    const { api, sandbox } = loadApp(storage);
+    const before = JSON.stringify(api.buildSaveData());
+    const setItem = storage.setItem;
+    storage.setItem = () => { throw new Error('quota'); };
+    expect(api.createCustomCard(input).ok).toBe(false);
+    expect(JSON.stringify(api.buildSaveData())).toBe(before);
+    storage.setItem = setItem;
+    const card = api.createCustomCard(input).card;
+    api.state.sellCardId = card.id;
+    sandbox.document.getElementById('sell-price-input').value = '100';
+    api.confirmSell();
+    api.state.yourTradeCards = [card];
+    api.proposeTrade();
+    expect(api.state.collection.some((c) => c.id === card.id)).toBe(true);
+    expect(api.state.market.some((c) => c.id === card.id)).toBe(false);
+  });
+});
+
 describe('roster integrity', () => {
   test('templates are complete, include goalkeepers and are unique', () => {
     expect(api.TEMPLATES.length).toBeGreaterThanOrEqual(150);

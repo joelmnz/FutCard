@@ -269,6 +269,58 @@ function hasStorageAccess() {
   return storageAvailable;
 }
 
+const CUSTOM_CARD_FEE = 250000;
+const CUSTOM_STATS = ['pace', 'shooting', 'passing', 'dribbling', 'defense'];
+const CUSTOM_IMAGE_LIMIT = 300000;
+const CUSTOM_ART_TOTAL_LIMIT = 1500000;
+
+function validCustomArtwork(value) {
+  return typeof value === 'string' && value.length <= CUSTOM_IMAGE_LIMIT &&
+    /^data:image\/(?:png|jpeg|webp);base64,(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value) &&
+    value.length > value.indexOf(',') + 1;
+}
+
+function validateCustomCard(input) {
+  if (!input || typeof input !== 'object') return { ok: false, error: 'Invalid card' };
+  const name = typeof input.name === 'string' ? input.name.trim() : '';
+  if (!name || name.length > 40 || /[<>&"'\x00-\x1f\x7f]/.test(name)) return { ok: false, error: 'Invalid name' };
+  if (!Object.prototype.hasOwnProperty.call(OVR_WEIGHTS, input.position)) return { ok: false, error: 'Invalid position' };
+  if (CUSTOM_STATS.some((key) => !Number.isInteger(input[key]) || input[key] < 50 || input[key] > 85) ||
+      CUSTOM_STATS.reduce((sum, key) => sum + input[key], 0) > 400) return { ok: false, error: 'Invalid stats' };
+  if (input.artwork != null && !validCustomArtwork(input.artwork)) return { ok: false, error: 'Invalid artwork' };
+  return { ok: true, name };
+}
+
+// Persist the candidate before publishing it to in-memory state.
+function createCustomCard(input) {
+  const validation = validateCustomCard(input);
+  if (!validation.ok) return validation;
+  if (state.coins < CUSTOM_CARD_FEE) return { ok: false, error: 'Insufficient coins' };
+  const cards = [...state.collection, ...state.market, ...state.bots.flatMap((bot) => bot.cards), ...pendingPackCards];
+  const artTotal = cards.reduce((sum, card) => sum + (validCustomArtwork(card.artwork) ? card.artwork.length : 0), 0);
+  if (artTotal + (input.artwork?.length || 0) > CUSTOM_ART_TOTAL_LIMIT) return { ok: false, error: 'Artwork limit exceeded' };
+  const id = Math.max(1, state.nextId, ...cards.map((card) => (Number.isSafeInteger(card.id) ? card.id + 1 : 1)));
+  if (!Number.isSafeInteger(id) || !Number.isSafeInteger(id + 1)) return { ok: false, error: 'No card IDs available' };
+  const stats = Object.fromEntries(CUSTOM_STATS.map((key) => [key, input[key]]));
+  const overall = deriveOverall(stats, input.position);
+  const basePrice = basePriceFor(overall);
+  const card = { id, name: validation.name, club: 'Custom', nation: '', position: input.position,
+    emoji: templateEmoji(validation.name), rarity: rarityForOverall(overall), overall, ...stats,
+    basePrice, currentPrice: basePrice, priceHistory: [basePrice], listed: false, listPrice: 0,
+    custom: true, ...(input.artwork ? { artwork: input.artwork } : {}) };
+  const candidate = { ...buildSaveData(), coins: state.coins - CUSTOM_CARD_FEE,
+    collection: [...state.collection, card], nextId: id + 1 };
+  try {
+    window.localStorage.setItem(SAVE_KEY, JSON.stringify(candidate));
+  } catch {
+    return { ok: false, error: 'Could not save card' };
+  }
+  state.coins = candidate.coins;
+  state.collection = candidate.collection;
+  state.nextId = candidate.nextId;
+  return { ok: true, card };
+}
+
 function normalizeCard(card) {
   if (!card || typeof card !== 'object') return null;
 
@@ -296,7 +348,8 @@ function normalizeCard(card) {
     currentPrice,
     priceHistory: priceHistory.length > 0 ? priceHistory : [currentPrice],
     listed: Boolean(card.listed),
-    listPrice: Number.isFinite(card.listPrice) ? Math.max(0, Math.round(card.listPrice)) : 0
+    listPrice: Number.isFinite(card.listPrice) ? Math.max(0, Math.round(card.listPrice)) : 0,
+    ...(card.custom === true ? { custom: true, ...(validCustomArtwork(card.artwork) ? { artwork: card.artwork } : {}) } : {})
   };
 }
 
@@ -390,6 +443,13 @@ function loadState() {
       ...nextState.market,
       ...nextState.bots.flatMap((bot) => bot.cards)
     ];
+    let artworkBudget = CUSTOM_ART_TOTAL_LIMIT;
+    for (const card of allCards) {
+      if (card.artwork) {
+        if (card.artwork.length > artworkBudget) delete card.artwork;
+        else artworkBudget -= card.artwork.length;
+      }
+    }
     const maxCardId = allCards.reduce((maxId, card) => Math.max(maxId, card.id || 0), 0);
     nextState.nextId = Math.max(nextState.nextId, maxCardId + 1);
     nextState.selectedBot = Math.min(nextState.selectedBot, Math.max(0, nextState.bots.length - 1));
@@ -915,7 +975,7 @@ function confirmSell() {
     return;
   }
   const card = state.collection.find((c) => c.id === state.sellCardId);
-  if (!card) return;
+  if (!card || card.custom) return;
 
   if (!confirmTeamCardRemoval([card.id])) return;
   removeCollectionCards([card.id]);
@@ -997,7 +1057,7 @@ function openTradeSelector(side) {
     side === 'yours' ? '📤 Select Your Cards to Offer' : '📥 Select Bot Cards to Request';
 
   if (side === 'yours') {
-    const available = state.collection.filter((c) => !state.yourTradeCards.find((t) => t.id === c.id));
+    const available = state.collection.filter((c) => !c.custom && !state.yourTradeCards.find((t) => t.id === c.id));
     grid.innerHTML = available.map((c) =>
       `<div onclick="addToTrade('yours',${c.id})">${buildCardHTML(c, {})}</div>`
     ).join('');
@@ -1018,7 +1078,7 @@ function addToTrade(side, id) {
       return;
     }
     const card = state.collection.find((c) => c.id === id);
-    if (card) state.yourTradeCards.push(card);
+    if (card && !card.custom) state.yourTradeCards.push(card);
   } else {
     if (state.botTradeCards.length >= 5) {
       showToast('Max 5 cards', 'warning');
@@ -1094,6 +1154,7 @@ function updateTradeValues() {
 }
 
 function proposeTrade() {
+  if (state.yourTradeCards.some((card) => card.custom || state.collection.find((owned) => owned.id === card.id)?.custom)) return;
   if (state.yourTradeCards.length === 0 && state.botTradeCards.length === 0) {
     showToast('❌ Add cards to trade first!', 'error');
     return;
@@ -1118,6 +1179,7 @@ function proposeTrade() {
 
   setTimeout(() => {
     if (accepted) {
+      if (state.yourTradeCards.some((card) => card.custom || state.collection.find((owned) => owned.id === card.id)?.custom)) return;
       state.yourTradeCards.forEach((c) => {
         removeCollectionCards([c.id]);
         bot.cards.push(c);
@@ -1367,6 +1429,10 @@ if (typeof globalThis.__FUTCARD_TEST_HOOK__ === 'function') {
     saveState,
     buildSaveData,
     normalizeCard,
+    validateCustomCard,
+    createCustomCard,
+    confirmSell,
+    proposeTrade,
     weightedRarity,
     PACK_CONFIG,
     PLAYER_TEMPLATES,
