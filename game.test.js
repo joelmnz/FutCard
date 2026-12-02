@@ -142,6 +142,20 @@ describe('custom card core', () => {
   const input = { name: '  Test Player  ', position: 'ST', pace: 80, shooting: 80,
     passing: 80, dribbling: 80, defense: 80, artwork: 'data:image/png;base64,YWJj' };
 
+  test('New Game deletes custom artwork without an unload save restoring it', () => {
+    const storage = makeStorage();
+    const { api, sandbox } = loadApp(storage);
+    expect(api.createCustomCard(input).ok).toBe(true);
+    let reloaded = false;
+    sandbox.window.location = { reload() {
+      reloaded = true;
+      expect(api.saveState()).toBe(false); // The browser's beforeunload handler.
+    } };
+    api.confirmNewGame();
+    expect(reloaded).toBe(true);
+    expect(storage.getItem('futcard-save-v1')).toBeNull();
+  });
+
   test('validates bounds, positions, names and encoded artwork', () => {
     const { api } = freshApp();
     expect(api.validateCustomCard(input).ok).toBe(true);

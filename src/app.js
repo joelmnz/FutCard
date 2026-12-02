@@ -253,6 +253,7 @@ let pendingPackCards = [];
 let recoveredPackCards = 0;
 let storageAvailable;
 let storageErrorShown = false;
+let resettingGame = false;
 
 function hasStorageAccess() {
   if (typeof storageAvailable === 'boolean') return storageAvailable;
@@ -386,7 +387,7 @@ function buildSaveData() {
 }
 
 function saveState() {
-  if (!hasStorageAccess()) return false;
+  if (resettingGame || !hasStorageAccess()) return false;
 
   try {
     window.localStorage.setItem(SAVE_KEY, JSON.stringify(buildSaveData()));
@@ -491,6 +492,8 @@ function confirmNewGame() {
   if (hasStorageAccess()) {
     window.localStorage.removeItem(SAVE_KEY);
   }
+  // Do not let the unload autosave restore the just-deleted save.
+  resettingGame = true;
   window.location.reload();
 }
 
@@ -1526,6 +1529,7 @@ if (typeof globalThis.__FUTCARD_TEST_HOOK__ === 'function') {
     validateCustomCard,
     createCustomCard,
     confirmSell,
+    confirmNewGame,
     proposeTrade,
     weightedRarity,
     PACK_CONFIG,
