@@ -588,6 +588,7 @@ function buildCardHTML(card, options = {}) {
 
   return `
     <div class="card ${card.rarity}" onclick="${onClick || `showCardDetail(${card.id})`}" style="position:relative;">
+      ${card.custom && validCustomArtwork(card.artwork) ? `<img class="custom-card-art" src="${card.artwork}" alt="Custom card artwork" onerror="this.remove()">` : ''}
       <span class="card-rarity-badge">${card.rarity}</span>
       <div class="card-overall">${card.overall}</div>
       <div class="card-position">${card.position}</div>
@@ -606,7 +607,7 @@ function buildCardHTML(card, options = {}) {
         <span style="color:${changeColor};font-size:0.6rem;"> ${changeIcon}</span>
       </div>
       ${showBuy ? `<button class="btn btn-gold btn-sm market-buy-btn" onclick="event.stopPropagation();buyCard(${card.id})">Buy 🪙${formatCoins(card.listPrice)}</button>` : ''}
-      ${showSell ? `<button class="btn btn-primary btn-sm" style="margin-top:8px;width:100%;" onclick="event.stopPropagation();openSellModal(${card.id})">Sell</button>` : ''}
+      ${showSell && !card.custom ? `<button class="btn btn-primary btn-sm" style="margin-top:8px;width:100%;" onclick="event.stopPropagation();openSellModal(${card.id})">Sell</button>` : ''}
     </div>`;
 }
 
@@ -928,7 +929,7 @@ function buyCard(id) {
 // ============================================================
 function openSellModal(id) {
   const card = state.collection.find((c) => c.id === id);
-  if (!card) return;
+  if (!card || card.custom) return;
   state.sellCardId = id;
   document.getElementById('sell-modal-card-info').innerHTML = `
     <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px;padding:12px;background:var(--bg);border-radius:10px;">
@@ -1212,6 +1213,84 @@ function clearTrade() {
   updateTradeSlots();
 }
 
+// The builder keeps an isolated draft until the core commits it.
+let customArtwork = null, customSelection = 0, customSubmitting = false;
+function openCustomCard() {
+  const dialog = document.getElementById('custom-card-dialog');
+  document.getElementById('custom-card-form').reset();
+  document.getElementById('custom-card-form').hidden = false;
+  document.getElementById('custom-success').hidden = true;
+  document.getElementById('custom-error').textContent = '';
+  document.getElementById('custom-preview').hidden = true;
+  customArtwork = null; customSubmitting = false; customSelection++;
+  document.getElementById('custom-position').innerHTML = Object.keys(OVR_WEIGHTS).map(p => `<option value="${p}">${p}</option>`).join('');
+  document.getElementById('custom-stats').innerHTML = CUSTOM_STATS.map(key => `<div class="custom-stat"><label for="custom-${key}">${key[0].toUpperCase() + key.slice(1)}</label><button type="button" aria-label="Decrease ${key}" onclick="adjustCustomStat('${key}',-1)">−</button><input id="custom-${key}" type="number" min="50" max="85" step="1" value="50" oninput="updateCustomCard()"><button type="button" aria-label="Increase ${key}" onclick="adjustCustomStat('${key}',1)">+</button></div>`).join('');
+  updateCustomCard(); dialog.showModal();
+}
+function closeCustomCard() { customSelection++; document.getElementById('custom-card-dialog').close(); }
+function adjustCustomStat(key, change) {
+  const input = document.getElementById('custom-' + key);
+  input.value = Math.max(50, Math.min(85, (Number(input.value) || 50) + change)); updateCustomCard();
+}
+function customDraft() {
+  return { name: document.getElementById('custom-name').value, position: document.getElementById('custom-position').value,
+    artwork: customArtwork, ...Object.fromEntries(CUSTOM_STATS.map(key => [key, document.getElementById('custom-' + key).value === '' ? NaN : Number(document.getElementById('custom-' + key).value)])) };
+}
+function updateCustomCard() {
+  const draft = customDraft(), total = CUSTOM_STATS.reduce((sum, key) => sum + draft[key], 0);
+  const validStats = CUSTOM_STATS.every(key => Number.isInteger(draft[key]) && draft[key] >= 50 && draft[key] <= 85);
+  document.getElementById('custom-points').textContent = Number.isFinite(total) ? `Points left: ${400 - total}${total > 400 ? ' — lower a stat to stay within budget.' : ''}` : 'Enter a number for each stat.';
+  const ovr = validStats ? deriveOverall(draft, draft.position) : null;
+  document.getElementById('custom-ovr').textContent = `In-game OVR: ${ovr ?? '—'}`;
+  document.getElementById('custom-preview-values').textContent = `Game player: ${draft.name || 'Your player'} · OVR ${ovr ?? '—'}`;
+  document.getElementById('custom-balance').textContent = `Cost: 250,000 coins. Balance after: ${formatCoins(state.coins - CUSTOM_CARD_FEE)} coins.`;
+}
+async function selectCustomArtwork(input) {
+  const file = input.files[0]; if (!file) return;
+  const token = ++customSelection, error = document.getElementById('custom-error');
+  customArtwork = null; document.getElementById('custom-preview').hidden = true;
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 10 * 1024 * 1024) { error.textContent = 'Choose a JPEG, PNG or WebP smaller than 10 MB.'; return; }
+  error.textContent = 'Loading picture...';
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = reject; image.src = url; });
+    if (token !== customSelection || !document.getElementById('custom-card-dialog').open) return;
+    if (!image.naturalWidth || !image.naturalHeight || image.naturalWidth > 12000 || image.naturalHeight > 12000 || image.naturalWidth * image.naturalHeight > 40000000) throw new Error('dimensions');
+    const canvas = document.createElement('canvas');
+    let scale = Math.min(1, 1000 / Math.max(image.naturalWidth, image.naturalHeight));
+    let data;
+    for (let i = 0; i < 8; i++) {
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale)); canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+      data = canvas.toDataURL('image/webp', 0.8);
+      if (validCustomArtwork(data)) break;
+      scale *= 0.75;
+    }
+    if (!validCustomArtwork(data)) throw new Error('size');
+    customArtwork = data;
+    const preview = document.getElementById('custom-preview'); preview.src = data; preview.hidden = false; error.textContent = '';
+  } catch (e) { if (token === customSelection) error.textContent = 'Could not read that picture. Choose another JPEG, PNG or WebP.'; }
+  finally { URL.revokeObjectURL(url); }
+}
+function submitCustomCard(event) {
+  event.preventDefault(); if (customSubmitting) return;
+  const error = document.getElementById('custom-error'), draft = customDraft();
+  if (!customArtwork) { error.textContent = 'Choose a valid picture first.'; return; }
+  const validation = validateCustomCard(draft);
+  if (!validation.ok) { error.textContent = validation.error === 'Invalid stats' ? 'Use whole stats from 50 to 85 and no more than 400 total.' : validation.error === 'Invalid name' ? 'Enter a name of up to 40 letters or numbers without special symbols.' : 'Choose a valid position.'; return; }
+  customSubmitting = true;
+  try { const ctx = _getAudioCtx(); if (ctx?.state === 'suspended') ctx.resume().catch(() => {}); } catch (e) {}
+  const result = createCustomCard(draft);
+  if (!result.ok) { customSubmitting = false; error.textContent = `${result.error}. Check your coins or browser storage and try again.`; return; }
+  updateCoinsDisplay(); renderCollection();
+  document.getElementById('custom-card-form').hidden = true;
+  document.getElementById('custom-success').hidden = false;
+  document.getElementById('custom-reveal').innerHTML = buildCardHTML(result.card, { onClick: 'event.stopPropagation()' });
+  const view = document.getElementById('custom-view'); view.onclick = () => { closeCustomCard(); showCardDetail(result.card.id); }; view.focus();
+  soundCoin();
+}
+
 // ============================================================
 // CARD DETAIL MODAL
 // ============================================================
@@ -1248,7 +1327,7 @@ function showCardDetail(id) {
           Market Value: 🪙${formatCoins(card.currentPrice)}
         </div>
 
-        ${inCollection ? `<button class="btn btn-gold" onclick="closeCardModal();openSellModal(${card.id})">💰 Sell This Card</button>` : ''}
+        ${inCollection && !card.custom ? `<button class="btn btn-gold" onclick="closeCardModal();openSellModal(${card.id})">💰 Sell This Card</button>` : ''}
         ${inMarket ? `<button class="btn btn-primary" onclick="closeCardModal();buyCard(${card.id})">🛒 Buy for 🪙${formatCoins(card.listPrice)}</button>` : ''}
       </div>
     </div>`;
