@@ -1,0 +1,71 @@
+3093b38b60037179dcb117202f2ff99a4e6c60e6
+1.3.4
+
+$ bun run check
+$ bunx tsc --noEmit
+
+$ bun test
+bun test v1.3.4 (5eb2145b)
+
+game.test.js:
+(pass) custom card core > New Game deletes custom artwork without an unload save restoring it [5.00ms]
+(pass) custom card core > validates bounds, positions, names and encoded artwork [3.00ms]
+(pass) custom card core > charges exact funds, saves and reloads custom identity and art [20.00ms]
+(pass) custom card core > failed storage write leaves state unchanged and outgoing mutations reject custom cards [6.00ms]
+(pass) roster integrity > templates are complete, include goalkeepers and are unique [1.00ms]
+(pass) roster integrity > goalkeeper overall uses compatible defense-led five-stat weights [1.00ms]
+(pass) roster integrity > verified goalkeeper templates cover every rarity tier
+(pass) roster integrity > overall derives from the five stats with position weights [1.00ms]
+(pass) roster integrity > price is monotonic in overall and preserves the legacy bands
+(pass) roster integrity > every rarity tier is populated and strong players clearly differentiate
+(pass) roster integrity > roster covers many clubs and nations from the verified snapshot
+(pass) generation across flows > every generated card is bound to a roster template [2.00ms]
+(pass) generation across flows > generation deals every goalkeeper through normal rarity decks and saves unchanged [8.00ms]
+(pass) generation across flows > rarity override is honored
+(pass) generation across flows > default rarity roll keeps legacy weights [2.00ms]
+(pass) generation across flows > tier deck cycles through the whole tier before repeating [3.00ms]
+(pass) generation across flows > market, bots and starter squads generate correctly [3.00ms]
+(pass) generation across flows > bronze pack honors weights and pack flow adds cards to collection [40.00ms]
+(pass) generation across flows > pack costs, counts and weights are preserved
+(pass) generation across flows > market buy keeps the market full [4.00ms]
+(pass) save roundtrip > state survives a reload with identical card data [12.00ms]
+(pass) save roundtrip > saved v1 cards, including legacy goalkeepers, load unchanged [3.00ms]
+(pass) save roundtrip > corrupt card fields fall back without crashing
+(pass) save roundtrip > pending pack cards are recovered into the collection [7.00ms]
+(pass) offline purity > app.js makes no network calls and loads only local assets [1.00ms]
+(pass) source hygiene > shippable source files carry no flag glyphs or hidden/bidirectional Unicode [6.00ms]
+
+teams-ui.test.js:
+(pass) library saves isolated drafts, escapes names, and confirms deletion [4.00ms]
+(pass) sidebar searches nations and sorts cards by overall [1.00ms]
+(pass) placement moves and replaces any position while failed saves preserve the draft [2.00ms]
+
+teams.test.js:
+(pass) creates independent empty 4-3-3 teams with fixed slot metadata
+(pass) assigns any position, replaces the target, and moves the same card
+(pass) rejects missing or invalid assignment references without changing the team [1.00ms]
+(pass) normalizes a detached team using only fixed slots and first-slot duplicate priority
+(pass) reconciles missing and duplicate references in place independently per team
+(pass) validates trimmed names and positive integer team IDs without HTML processing
+
+teams-integration.test.js:
+(pass) removing an owned card clears its assignments but preserves other cards [3.00ms]
+(pass) teams survive reload and malformed references are repaired [6.00ms]
+(pass) legacy saves migrate to an empty team library without changing card ownership [5.00ms]
+
+scripts/build-static.test.ts:
+Built static site into dist/.
+(pass) buildStaticSite > creates the static Pages artifact [7.00ms]
+
+ 39 pass
+ 0 fail
+ 8824 expect() calls
+Ran 39 tests across 5 files. [211.00ms]
+
+$ bun run build
+$ bun run scripts/build-static.ts
+Built static site into dist/.
+
+$ git diff d38106b..HEAD --check
+
+All commands exited successfully.
