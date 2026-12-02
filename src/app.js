@@ -585,12 +585,13 @@ function buildCardHTML(card, options = {}) {
     : 0;
   const changeIcon = priceChange > 0 ? '▲' : priceChange < 0 ? '▼' : '—';
   const changeColor = priceChange > 0 ? '#2ecc71' : priceChange < 0 ? '#e74c3c' : '#888';
+  const hasCustomArt = Boolean(card.custom && validCustomArtwork(card.artwork));
 
   return `
     <div class="card ${card.rarity}" onclick="${onClick || `showCardDetail(${card.id})`}" style="position:relative;">
-      ${card.custom && validCustomArtwork(card.artwork) ? `<img class="custom-card-art" src="${card.artwork}" alt="Custom card artwork" onerror="this.remove()">` : ''}
+      ${hasCustomArt ? `<img class="custom-card-art" src="${card.artwork}" alt="Artwork for ${card.name}" onerror="this.remove()">` : ''}
       <span class="card-rarity-badge">${card.rarity}</span>
-      <div class="card-overall">${card.overall}</div>
+      <div class="card-overall">${card.overall}${hasCustomArt ? '<span class="card-ovr-label">Game OVR</span>' : ''}</div>
       <div class="card-position">${card.position}</div>
       <div class="card-avatar" style="background:rgba(255,255,255,0.05);">${card.emoji}</div>
       <div class="card-name">${card.name}</div>
@@ -1223,7 +1224,7 @@ function openCustomCard() {
   document.getElementById('custom-error').textContent = '';
   document.getElementById('custom-preview').hidden = true;
   customArtwork = null; customSubmitting = false; customSelection++;
-  document.getElementById('custom-position').innerHTML = Object.keys(OVR_WEIGHTS).map(p => `<option value="${p}">${p}</option>`).join('');
+  document.getElementById('custom-position').innerHTML = Object.keys(OVR_WEIGHTS).map(p => `<option value="${p}"${p === 'ST' ? ' selected' : ''}>${p}</option>`).join('');
   document.getElementById('custom-stats').innerHTML = CUSTOM_STATS.map(key => `<div class="custom-stat"><label for="custom-${key}">${key[0].toUpperCase() + key.slice(1)}</label><button type="button" aria-label="Decrease ${key}" onclick="adjustCustomStat('${key}',-1)">−</button><input id="custom-${key}" type="number" min="50" max="85" step="1" value="50" oninput="updateCustomCard()"><button type="button" aria-label="Increase ${key}" onclick="adjustCustomStat('${key}',1)">+</button></div>`).join('');
   updateCustomCard(); dialog.showModal();
 }
@@ -1243,7 +1244,11 @@ function updateCustomCard() {
   const ovr = validStats ? deriveOverall(draft, draft.position) : null;
   document.getElementById('custom-ovr').textContent = `In-game OVR: ${ovr ?? '—'}`;
   document.getElementById('custom-preview-values').textContent = `Game player: ${draft.name || 'Your player'} · OVR ${ovr ?? '—'}`;
-  document.getElementById('custom-balance').textContent = `Cost: 250,000 coins. Balance after: ${formatCoins(state.coins - CUSTOM_CARD_FEE)} coins.`;
+  const shortfall = CUSTOM_CARD_FEE - state.coins;
+  document.getElementById('custom-balance').textContent = shortfall > 0
+    ? `Cost: 250,000 coins. You have ${formatCoins(state.coins)} coins — ${formatCoins(shortfall)} more needed.`
+    : `Cost: 250,000 coins. Balance after: ${formatCoins(state.coins - CUSTOM_CARD_FEE)} coins.`;
+  document.getElementById('custom-submit').disabled = shortfall > 0;
 }
 async function selectCustomArtwork(input) {
   const file = input.files[0]; if (!file) return;
@@ -1282,7 +1287,16 @@ function submitCustomCard(event) {
   customSubmitting = true;
   try { const ctx = _getAudioCtx(); if (ctx?.state === 'suspended') ctx.resume().catch(() => {}); } catch (e) {}
   const result = createCustomCard(draft);
-  if (!result.ok) { customSubmitting = false; error.textContent = `${result.error}. Check your coins or browser storage and try again.`; return; }
+  if (!result.ok) {
+    customSubmitting = false;
+    const failures = {
+      'Insufficient coins': `You need ${formatCoins(CUSTOM_CARD_FEE)} coins. Sell cards or play matches to earn enough, then try again.`,
+      'Artwork limit exceeded': 'This device is holding too much custom artwork. Try a smaller picture, then try again.',
+      'Could not save card': 'Browser storage is full or blocked. Free some space or allow storage for this site, then try again.'
+    };
+    error.textContent = failures[result.error] || `${result.error}. Check the card details and try again.`;
+    return;
+  }
   updateCoinsDisplay(); renderCollection();
   document.getElementById('custom-card-form').hidden = true;
   document.getElementById('custom-success').hidden = false;

@@ -306,16 +306,17 @@
       <section class="custom-fields">
         <label for="custom-name">Player name</label><input id="custom-name" maxlength="40" autocomplete="off" oninput="updateCustomCard()">
         <label for="custom-position">Position</label><select id="custom-position" onchange="updateCustomCard()"></select>
-        <h3>In-game stats</h3><p>Each stat: 50–85. Spend up to 150 points.</p>
+        <div class="custom-stats-head"><h3>In-game stats</h3><p id="custom-points" aria-live="polite"></p></div>
+        <p>Each stat: 50–85. Spend up to 150 points.</p>
         <div id="custom-stats"></div>
-        <p id="custom-points" aria-live="polite"></p><p id="custom-ovr" aria-live="polite"></p>
+        <p id="custom-ovr" aria-live="polite"></p>
         <p id="custom-balance"></p>
         <p id="custom-error" role="alert"></p>
-        <button class="btn btn-gold" id="custom-submit" type="submit">Create for 250,000 coins</button>
+        <button class="btn btn-gold" id="custom-submit" type="submit" aria-label="Create custom card for 250,000 coins">Create for 250,000 coins</button>
       </section>
     </div>
   </form>
-  <section id="custom-success" hidden><h3>Card created!</h3><div id="custom-reveal"></div><button class="btn btn-gold" id="custom-view" type="button">View card</button></section>
+  <section id="custom-success" hidden><h3>Card created!</h3><div id="custom-reveal"></div><button class="btn btn-gold" id="custom-view" type="button" aria-label="View the new custom card">View card</button></section>
 </dialog>
 <script src="./data/reference.js"></script>
 <script src="./data/roster.js"></script>
