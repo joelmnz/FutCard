@@ -299,7 +299,8 @@
       <section class="custom-picture">
         <label for="custom-art">Pick your picture</label>
         <p>Choose a complete card image (JPEG, PNG or WebP). It stays on this device.</p>
-        <input id="custom-art" type="file" accept="image/jpeg,image/png,image/webp" onchange="selectCustomArtwork(this)">
+        <input id="custom-art" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="custom-art-status" onchange="selectCustomArtwork(this)">
+        <p id="custom-art-status" role="status"></p>
         <img id="custom-preview" alt="Your full card artwork preview" hidden>
         <p id="custom-preview-values">Game name and OVR appear here.</p>
       </section>

@@ -1222,6 +1222,7 @@ function openCustomCard() {
   document.getElementById('custom-card-form').hidden = false;
   document.getElementById('custom-success').hidden = true;
   document.getElementById('custom-error').textContent = '';
+  document.getElementById('custom-art-status').textContent = '';
   document.getElementById('custom-preview').hidden = true;
   customArtwork = null; customSubmitting = false; customSelection++;
   document.getElementById('custom-position').innerHTML = Object.keys(OVR_WEIGHTS).map(p => `<option value="${p}"${p === 'ST' ? ' selected' : ''}>${p}</option>`).join('');
@@ -1252,7 +1253,7 @@ function updateCustomCard() {
 }
 async function selectCustomArtwork(input) {
   const file = input.files[0]; if (!file) return;
-  const token = ++customSelection, error = document.getElementById('custom-error');
+  const token = ++customSelection, error = document.getElementById('custom-art-status');
   customArtwork = null; document.getElementById('custom-preview').hidden = true;
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 10 * 1024 * 1024) { error.textContent = 'Choose a JPEG, PNG or WebP smaller than 10 MB.'; return; }
   error.textContent = 'Loading picture...';

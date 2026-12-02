@@ -70,7 +70,7 @@ nav {
 .page.active { display: block; }
 
 /* Custom card builder */
-#custom-card-dialog { width: min(920px, calc(100% - 24px)); max-height: calc(100dvh - 24px); overflow: auto; border: 1px solid var(--gold); border-radius: 18px; background: #192333; color: #fff; padding: 20px; }
+#custom-card-dialog { width: min(920px, calc(100% - 24px)); max-height: calc(100dvh - 24px); margin: auto; overflow: auto; border: 1px solid var(--gold); border-radius: 18px; background: #192333; color: #fff; padding: 20px; }
 #custom-card-dialog::backdrop { background: rgba(0,0,0,.8); }
 .custom-dialog-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .custom-layout { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 24px; }
