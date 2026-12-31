@@ -10,8 +10,8 @@ const TeamsUI = (() => {
   const button = (action, label, extra = '', style = 'btn-outline') => `<button type="button" class="btn ${style} btn-sm" data-action="${action}" ${extra}>${label}</button>`;
 
   function fullCard(card) {
-    // The existing card renderer interpolates string fields, so escape a copy at this boundary.
-    const safe = Object.fromEntries(Object.entries(card).map(([key, value]) => [key, typeof value === 'string' ? escape(value) : value]));
+    // The shared renderer escapes the name; other string fields still need escaping here.
+    const safe = Object.fromEntries(Object.entries(card).map(([key, value]) => [key, key !== 'name' && typeof value === 'string' ? escape(value) : value]));
     return api.buildCardHTML(safe, {onClick: 'event.stopPropagation()'});
   }
   function notify(message, type = 'info') { api.toast(message, type); }

@@ -284,7 +284,7 @@ function validCustomArtwork(value) {
 function validateCustomCard(input) {
   if (!input || typeof input !== 'object') return { ok: false, error: 'Invalid card' };
   const name = typeof input.name === 'string' ? input.name.trim() : '';
-  if (!name || name.length > 40 || /[<>&"'\x00-\x1f\x7f]/.test(name)) return { ok: false, error: 'Invalid name' };
+  if (!name || name.length > 40 || /[<>\x00-\x1f\x7f]/.test(name)) return { ok: false, error: 'Invalid name' };
   if (!Object.prototype.hasOwnProperty.call(OVR_WEIGHTS, input.position)) return { ok: false, error: 'Invalid position' };
   if (CUSTOM_STATS.some((key) => !Number.isInteger(input[key]) || input[key] < 50 || input[key] > 85) ||
       CUSTOM_STATS.reduce((sum, key) => sum + input[key], 0) > 400) return { ok: false, error: 'Invalid stats' };
@@ -581,8 +581,12 @@ function rarityColor(r) {
   return { legendary: '#FF6B35', epic: '#9B59B6', rare: '#3498DB', common: '#95A5A6' }[r];
 }
 
+function escapeHTML(value) {
+  return String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
 function buildCardHTML(card, options = {}) {
-  const { showBuy, showSell, onClick } = options;
+  const { showBuy, showSell, onClick, collectionAccess } = options;
   const priceChange = card.priceHistory.length > 1
     ? card.currentPrice - card.priceHistory[card.priceHistory.length - 2]
     : 0;
@@ -591,13 +595,13 @@ function buildCardHTML(card, options = {}) {
   const hasCustomArt = Boolean(card.custom && validCustomArtwork(card.artwork));
 
   return `
-    <div class="card ${card.rarity}" onclick="${onClick || `showCardDetail(${card.id})`}" style="position:relative;">
-      ${hasCustomArt ? `<img class="custom-card-art" src="${card.artwork}" alt="Artwork for ${card.name}" onerror="this.remove()">` : ''}
+    <div class="card ${card.rarity}" onclick="${onClick || `showCardDetail(${card.id})`}" ${collectionAccess && card.custom ? 'tabindex="0" role="button" onkeydown="if(event.key === \'Enter\' || event.key === \' \') { event.preventDefault(); this.click(); }"' : ''} style="position:relative;">
+      ${hasCustomArt ? `<img class="custom-card-art" src="${card.artwork}" alt="Artwork for ${escapeHTML(card.name)}" onerror="this.remove()">` : ''}
       <span class="card-rarity-badge">${card.rarity}</span>
       <div class="card-overall">${card.overall}${hasCustomArt ? '<span class="card-ovr-label">Game OVR</span>' : ''}</div>
       <div class="card-position">${card.position}</div>
       <div class="card-avatar" style="background:rgba(255,255,255,0.05);">${card.emoji}</div>
-      <div class="card-name">${card.name}</div>
+      <div class="card-name">${escapeHTML(card.name)}</div>
       <div class="card-club">${nationDisplay(card.nation)} ${card.club}</div>
       <div class="card-stats">
         <div class="stat-item"><span class="stat-label">PAC</span><span class="stat-val">${card.pace}</span></div>
@@ -620,7 +624,7 @@ function buildMiniCard(card, removeCallback) {
     <div class="mini-card ${card.rarity}" style="position:relative;">
       <button class="mini-card-remove" onclick="${removeCallback}">✕</button>
       <div class="mini-card-overall" style="color:${rarityColor(card.rarity)}">${card.overall}</div>
-      <div class="mini-card-name">${card.name.split(' ')[0]}</div>
+      <div class="mini-card-name">${escapeHTML(card.name.split(' ')[0])}</div>
       <div style="font-size:0.5rem;color:var(--muted)">${card.position}</div>
     </div>`;
 }
@@ -725,7 +729,7 @@ function renderPriceTicker() {
     const cls = change > 0 ? 'up' : change < 0 ? 'down' : '';
     return `
       <div class="ticker-item">
-        <span class="ticker-name">${c.name.split(' ')[1] || c.name}</span>
+        <span class="ticker-name">${escapeHTML(c.name.split(' ')[1] || c.name)}</span>
         <span class="ticker-price">🪙${formatCoins(c.currentPrice)}</span>
         <span class="ticker-change ${cls}">${change > 0 ? '+' : ''}${change}%</span>
       </div>`;
@@ -764,7 +768,7 @@ function renderCollection() {
   if (cards.length === 0) {
     grid.innerHTML = '<div class="empty-state"><div class="empty-state-icon">🃏</div><div class="empty-state-text">No cards here yet!</div></div>';
   } else {
-    grid.innerHTML = cards.map((c) => buildCardHTML(c, { showSell: true })).join('');
+    grid.innerHTML = cards.map((c) => buildCardHTML(c, { showSell: true, collectionAccess: true })).join('');
   }
 }
 
@@ -939,7 +943,7 @@ function openSellModal(id) {
     <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px;padding:12px;background:var(--bg);border-radius:10px;">
       <div style="font-size:2rem;">${card.emoji}</div>
       <div>
-        <div style="font-weight:800;">${card.name}</div>
+        <div style="font-weight:800;">${escapeHTML(card.name)}</div>
         <div style="font-size:0.8rem;color:var(--muted);">${card.position} · ${card.club}</div>
         <div style="font-size:0.8rem;color:${rarityColor(card.rarity)};text-transform:uppercase;font-weight:700;">${card.rarity}</div>
       </div>
@@ -1312,6 +1316,7 @@ function submitCustomCard(event) {
 // ============================================================
 // CARD DETAIL MODAL
 // ============================================================
+let cardModalReturnFocus = null;
 function showCardDetail(id) {
   const card =
     state.collection.find((c) => c.id === id) ||
@@ -1322,11 +1327,12 @@ function showCardDetail(id) {
   const inCollection = state.collection.find((c) => c.id === id);
   const inMarket = state.market.find((c) => c.id === id);
 
+  cardModalReturnFocus = document.activeElement;
   document.getElementById('card-modal-content').innerHTML = `
     <div style="display:flex;gap:20px;flex-wrap:wrap;">
       <div>${buildCardHTML(card, {})}</div>
       <div style="flex:1;min-width:200px;">
-        <div style="font-size:1.3rem;font-weight:900;margin-bottom:4px;">${card.name}</div>
+        <div class="card-detail-name" style="font-size:1.3rem;font-weight:900;margin-bottom:4px;">${escapeHTML(card.name)}</div>
         <div style="color:${rarityColor(card.rarity)};font-weight:700;text-transform:uppercase;margin-bottom:8px;">${card.rarity}</div>
         <div style="color:var(--muted);font-size:0.85rem;margin-bottom:16px;">${nationDisplay(card.nation)} ${card.club} · ${card.position}</div>
 
@@ -1351,10 +1357,13 @@ function showCardDetail(id) {
     </div>`;
 
   document.getElementById('card-modal').classList.add('show');
+  document.querySelector('#card-modal .modal-close')?.focus();
 }
 
 function closeCardModal() {
   document.getElementById('card-modal').classList.remove('show');
+  cardModalReturnFocus?.focus?.();
+  cardModalReturnFocus = null;
 }
 
 // ============================================================
@@ -1528,6 +1537,8 @@ if (typeof globalThis.__FUTCARD_TEST_HOOK__ === 'function') {
     normalizeCard,
     validateCustomCard,
     createCustomCard,
+    buildCardHTML,
+    showCardDetail,
     confirmSell,
     confirmNewGame,
     proposeTrade,

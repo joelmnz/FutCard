@@ -88,6 +88,8 @@ nav {
 .custom-stat button { min-height: 44px; font-size: 1.3rem; border-radius: 6px; cursor: pointer; }
 .custom-stat input { width: 100%; text-align: center; }
 #custom-error { color: #ffd1c9; font-weight: bold; }
+#custom-preview-values, .card-name, .card-detail-name, .mini-card-name { overflow-wrap: anywhere; }
+.card[role="button"]:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
 .custom-card-art { display: block; width: 100%; height: auto; max-height: 240px; object-fit: contain; margin: 0 0 10px; }
 .card:has(.custom-card-art) .card-avatar,
 .card:has(.custom-card-art) .card-club { display: none; }

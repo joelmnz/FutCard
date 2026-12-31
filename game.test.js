@@ -109,6 +109,7 @@ function loadApp(storage) {
       querySelectorAll() {
         return [];
       },
+      querySelector() { return null; },
       addEventListener() {},
     },
   };
@@ -165,6 +166,29 @@ describe('custom card core', () => {
       { artwork: 'data:image/png;base64,' + 'A'.repeat(300000) }]) {
       expect(api.validateCustomCard({ ...input, ...patch }).ok).toBe(false);
     }
+  });
+
+  test('punctuation persists raw and is escaped once in cards, artwork and details', () => {
+    const storage = makeStorage();
+    const { api, sandbox } = loadApp(storage);
+    const name = `O'Brien "Ace" & Co`;
+    const result = api.createCustomCard({ ...input, name });
+    expect(result.ok).toBe(true);
+    const reloaded = loadApp(storage).api;
+    expect(reloaded.loadState()).toBe(true);
+    expect(reloaded.state.collection.find(c => c.id === result.card.id).name).toBe(name);
+    const safe = 'O&#39;Brien &quot;Ace&quot; &amp; Co';
+    const html = api.buildCardHTML(result.card, { collectionAccess: true });
+    expect(html).toContain(`alt="Artwork for ${safe}"`);
+    expect(html).toContain(`<div class="card-name">${safe}</div>`);
+    expect(html).toContain('tabindex="0" role="button"');
+    expect(html).toContain("event.key === ' '");
+    expect(api.buildCardHTML(result.card)).not.toContain('tabindex="0"');
+    expect(api.buildCardHTML({ ...result.card, custom: false }, { collectionAccess: true })).not.toContain('tabindex="0"');
+    api.showCardDetail(result.card.id);
+    expect(sandbox.document.getElementById('card-modal-content').innerHTML).toContain(`>${safe}</div>`);
+    expect(api.buildCardHTML({ ...result.card, name: '<img onerror="x">' })).toContain('&lt;img onerror=&quot;x&quot;&gt;');
+    expect(api.validateCustomCard({ ...input, name: 'bad\nname' }).ok).toBe(false);
   });
 
   test('charges exact funds, saves and reloads custom identity and art', () => {
