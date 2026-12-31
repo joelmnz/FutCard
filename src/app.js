@@ -1291,7 +1291,7 @@ function submitCustomCard(event) {
   const error = document.getElementById('custom-error'), draft = customDraft();
   if (!customArtwork) { error.textContent = 'Choose a valid picture first.'; return; }
   const validation = validateCustomCard(draft);
-  if (!validation.ok) { error.textContent = validation.error === 'Invalid stats' ? 'Use whole stats from 50 to 85 and no more than 400 total.' : validation.error === 'Invalid name' ? 'Enter a name of up to 40 letters or numbers without special symbols.' : 'Choose a valid position.'; return; }
+  if (!validation.ok) { error.textContent = validation.error === 'Invalid stats' ? 'Use whole stats from 50 to 85 and no more than 400 total.' : validation.error === 'Invalid name' ? 'Enter a name of 1 to 40 characters. Leave out <, > and control characters.' : 'Choose a valid position.'; return; }
   customSubmitting = true;
   try { const ctx = _getAudioCtx(); if (ctx?.state === 'suspended') ctx.resume().catch(() => {}); } catch (e) {}
   const result = createCustomCard(draft);
