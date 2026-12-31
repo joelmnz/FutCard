@@ -17,7 +17,7 @@ function setup() {
   const ui = vm.runInContext('TeamsUI', context);
   let id = 1;
   ui.init({ getCollection: () => collection, getTeams: () => teams, nextId: () => id++, save: () => successful,
-    buildCardHTML: card => `<div class="card">${card.name}</div>`, toast() {} });
+    buildCardHTML: card => `<div class="card">${card.name.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))} ${card.club}</div>`, toast() {} });
   ui.render();
   return { ui, teams, get html() { return html; },
     set successful(value) { successful = value; }, set confirmed(value) { confirmed = value; },
@@ -48,6 +48,15 @@ test('sidebar searches nations and sorts cards by overall', () => {
   s.input('search', 'Spain'); s.ui.render();
   expect(s.html).toContain('data-action="select" data-card="11"');
   expect(s.html).not.toContain('data-action="select" data-card="10"');
+});
+
+test('pitch escapes names once and keeps other card fields escaped', () => {
+  const s = setup();
+  s.collection = [{ id: 10, name: `O'Brien & "Ace"`, position: 'ST', overall: 80, rarity: 'rare', club: '<Club>', nation: 'England' }];
+  s.click('create'); s.click('select', { card: '10' }); s.click('slot', { slot: 'st' });
+  expect(s.html).toContain('O&#39;Brien &amp; &quot;Ace&quot;');
+  expect(s.html).not.toContain('&amp;amp;');
+  expect(s.html).toContain('&lt;Club&gt;');
 });
 
 test('placement moves and replaces any position while failed saves preserve the draft', () => {

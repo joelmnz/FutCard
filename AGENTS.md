@@ -33,6 +33,10 @@ FutCard is a client-side football card trading game for children: onboard a mana
 - Do not change gameplay, the save schema, the deployment workflow, or dependencies as part of documentation work.
 - Deployment: `.github/workflows/deploy.yml` runs check, test, and build, then publishes `dist/` on push to `main` or manual `workflow_dispatch`. The repository default branch is `master`, and the workflow trigger branch is `main`, so pushes to `master` do not auto-deploy — deploy via a `main` push or a manual run.
 
+## Custom card core contracts
+
+- `validateCustomCard` and `createCustomCard` in `src/app.js` provide DOM-free validation and atomic local persistence for custom cards. The Collection builder uses a detached dialog draft and locally resizes raster artwork before committing; the shared card renderer provides artwork and fallback in Collection, details and Teams. Custom cards retain their marker without valid artwork and cannot be sold or offered in bot trades. Artwork is bounded inline PNG/JPEG/WebP data, not remote content. Names may contain quotes and ampersands; preserve raw names and escape at HTML boundaries. Custom Collection cards support keyboard activation, and long names wrap in card and detail views.
+
 ## Goalkeeper contracts
 
 - Goalkeepers use the existing five-stat card schema with defense-led `OVR_WEIGHTS.GK`; do not introduce separate goalkeeper stats without an explicit schema change. Preserve legacy saved card stats, overall ratings and prices rather than recalculating them from current roster rules.

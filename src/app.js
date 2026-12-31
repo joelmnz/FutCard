@@ -253,6 +253,7 @@ let pendingPackCards = [];
 let recoveredPackCards = 0;
 let storageAvailable;
 let storageErrorShown = false;
+let resettingGame = false;
 
 function hasStorageAccess() {
   if (typeof storageAvailable === 'boolean') return storageAvailable;
@@ -267,6 +268,58 @@ function hasStorageAccess() {
   }
 
   return storageAvailable;
+}
+
+const CUSTOM_CARD_FEE = 250000;
+const CUSTOM_STATS = ['pace', 'shooting', 'passing', 'dribbling', 'defense'];
+const CUSTOM_IMAGE_LIMIT = 300000;
+const CUSTOM_ART_TOTAL_LIMIT = 1500000;
+
+function validCustomArtwork(value) {
+  return typeof value === 'string' && value.length <= CUSTOM_IMAGE_LIMIT &&
+    /^data:image\/(?:png|jpeg|webp);base64,(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value) &&
+    value.length > value.indexOf(',') + 1;
+}
+
+function validateCustomCard(input) {
+  if (!input || typeof input !== 'object') return { ok: false, error: 'Invalid card' };
+  const name = typeof input.name === 'string' ? input.name.trim() : '';
+  if (!name || name.length > 40 || /[<>\x00-\x1f\x7f]/.test(name)) return { ok: false, error: 'Invalid name' };
+  if (!Object.prototype.hasOwnProperty.call(OVR_WEIGHTS, input.position)) return { ok: false, error: 'Invalid position' };
+  if (CUSTOM_STATS.some((key) => !Number.isInteger(input[key]) || input[key] < 50 || input[key] > 85) ||
+      CUSTOM_STATS.reduce((sum, key) => sum + input[key], 0) > 400) return { ok: false, error: 'Invalid stats' };
+  if (input.artwork != null && !validCustomArtwork(input.artwork)) return { ok: false, error: 'Invalid artwork' };
+  return { ok: true, name };
+}
+
+// Persist the candidate before publishing it to in-memory state.
+function createCustomCard(input) {
+  const validation = validateCustomCard(input);
+  if (!validation.ok) return validation;
+  if (state.coins < CUSTOM_CARD_FEE) return { ok: false, error: 'Insufficient coins' };
+  const cards = [...state.collection, ...state.market, ...state.bots.flatMap((bot) => bot.cards), ...pendingPackCards];
+  const artTotal = cards.reduce((sum, card) => sum + (validCustomArtwork(card.artwork) ? card.artwork.length : 0), 0);
+  if (artTotal + (input.artwork?.length || 0) > CUSTOM_ART_TOTAL_LIMIT) return { ok: false, error: 'Artwork limit exceeded' };
+  const id = Math.max(1, state.nextId, ...cards.map((card) => (Number.isSafeInteger(card.id) ? card.id + 1 : 1)));
+  if (!Number.isSafeInteger(id) || !Number.isSafeInteger(id + 1)) return { ok: false, error: 'No card IDs available' };
+  const stats = Object.fromEntries(CUSTOM_STATS.map((key) => [key, input[key]]));
+  const overall = deriveOverall(stats, input.position);
+  const basePrice = basePriceFor(overall);
+  const card = { id, name: validation.name, club: 'Custom', nation: '', position: input.position,
+    emoji: templateEmoji(validation.name), rarity: rarityForOverall(overall), overall, ...stats,
+    basePrice, currentPrice: basePrice, priceHistory: [basePrice], listed: false, listPrice: 0,
+    custom: true, ...(input.artwork ? { artwork: input.artwork } : {}) };
+  const candidate = { ...buildSaveData(), coins: state.coins - CUSTOM_CARD_FEE,
+    collection: [...state.collection, card], nextId: id + 1 };
+  try {
+    window.localStorage.setItem(SAVE_KEY, JSON.stringify(candidate));
+  } catch {
+    return { ok: false, error: 'Could not save card' };
+  }
+  state.coins = candidate.coins;
+  state.collection = candidate.collection;
+  state.nextId = candidate.nextId;
+  return { ok: true, card };
 }
 
 function normalizeCard(card) {
@@ -296,7 +349,8 @@ function normalizeCard(card) {
     currentPrice,
     priceHistory: priceHistory.length > 0 ? priceHistory : [currentPrice],
     listed: Boolean(card.listed),
-    listPrice: Number.isFinite(card.listPrice) ? Math.max(0, Math.round(card.listPrice)) : 0
+    listPrice: Number.isFinite(card.listPrice) ? Math.max(0, Math.round(card.listPrice)) : 0,
+    ...(card.custom === true ? { custom: true, ...(validCustomArtwork(card.artwork) ? { artwork: card.artwork } : {}) } : {})
   };
 }
 
@@ -333,7 +387,7 @@ function buildSaveData() {
 }
 
 function saveState() {
-  if (!hasStorageAccess()) return false;
+  if (resettingGame || !hasStorageAccess()) return false;
 
   try {
     window.localStorage.setItem(SAVE_KEY, JSON.stringify(buildSaveData()));
@@ -390,6 +444,13 @@ function loadState() {
       ...nextState.market,
       ...nextState.bots.flatMap((bot) => bot.cards)
     ];
+    let artworkBudget = CUSTOM_ART_TOTAL_LIMIT;
+    for (const card of allCards) {
+      if (card.artwork) {
+        if (card.artwork.length > artworkBudget) delete card.artwork;
+        else artworkBudget -= card.artwork.length;
+      }
+    }
     const maxCardId = allCards.reduce((maxId, card) => Math.max(maxId, card.id || 0), 0);
     nextState.nextId = Math.max(nextState.nextId, maxCardId + 1);
     nextState.selectedBot = Math.min(nextState.selectedBot, Math.max(0, nextState.bots.length - 1));
@@ -431,6 +492,8 @@ function confirmNewGame() {
   if (hasStorageAccess()) {
     window.localStorage.removeItem(SAVE_KEY);
   }
+  // Do not let the unload autosave restore the just-deleted save.
+  resettingGame = true;
   window.location.reload();
 }
 
@@ -518,21 +581,27 @@ function rarityColor(r) {
   return { legendary: '#FF6B35', epic: '#9B59B6', rare: '#3498DB', common: '#95A5A6' }[r];
 }
 
+function escapeHTML(value) {
+  return String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
 function buildCardHTML(card, options = {}) {
-  const { showBuy, showSell, onClick } = options;
+  const { showBuy, showSell, onClick, collectionAccess } = options;
   const priceChange = card.priceHistory.length > 1
     ? card.currentPrice - card.priceHistory[card.priceHistory.length - 2]
     : 0;
   const changeIcon = priceChange > 0 ? '▲' : priceChange < 0 ? '▼' : '—';
   const changeColor = priceChange > 0 ? '#2ecc71' : priceChange < 0 ? '#e74c3c' : '#888';
+  const hasCustomArt = Boolean(card.custom && validCustomArtwork(card.artwork));
 
   return `
-    <div class="card ${card.rarity}" onclick="${onClick || `showCardDetail(${card.id})`}" style="position:relative;">
+    <div class="card ${card.rarity}" onclick="${onClick || `showCardDetail(${card.id})`}" ${collectionAccess && card.custom ? 'tabindex="0" role="button" onkeydown="if(event.key === \'Enter\' || event.key === \' \') { event.preventDefault(); this.click(); }"' : ''} style="position:relative;">
+      ${hasCustomArt ? `<img class="custom-card-art" src="${card.artwork}" alt="Artwork for ${escapeHTML(card.name)}" onerror="this.remove()">` : ''}
       <span class="card-rarity-badge">${card.rarity}</span>
-      <div class="card-overall">${card.overall}</div>
+      <div class="card-overall">${card.overall}${hasCustomArt ? '<span class="card-ovr-label">Game OVR</span>' : ''}</div>
       <div class="card-position">${card.position}</div>
       <div class="card-avatar" style="background:rgba(255,255,255,0.05);">${card.emoji}</div>
-      <div class="card-name">${card.name}</div>
+      <div class="card-name">${escapeHTML(card.name)}</div>
       <div class="card-club">${nationDisplay(card.nation)} ${card.club}</div>
       <div class="card-stats">
         <div class="stat-item"><span class="stat-label">PAC</span><span class="stat-val">${card.pace}</span></div>
@@ -546,7 +615,7 @@ function buildCardHTML(card, options = {}) {
         <span style="color:${changeColor};font-size:0.6rem;"> ${changeIcon}</span>
       </div>
       ${showBuy ? `<button class="btn btn-gold btn-sm market-buy-btn" onclick="event.stopPropagation();buyCard(${card.id})">Buy 🪙${formatCoins(card.listPrice)}</button>` : ''}
-      ${showSell ? `<button class="btn btn-primary btn-sm" style="margin-top:8px;width:100%;" onclick="event.stopPropagation();openSellModal(${card.id})">Sell</button>` : ''}
+      ${showSell && !card.custom ? `<button class="btn btn-primary btn-sm" style="margin-top:8px;width:100%;" onclick="event.stopPropagation();openSellModal(${card.id})">Sell</button>` : ''}
     </div>`;
 }
 
@@ -555,7 +624,7 @@ function buildMiniCard(card, removeCallback) {
     <div class="mini-card ${card.rarity}" style="position:relative;">
       <button class="mini-card-remove" onclick="${removeCallback}">✕</button>
       <div class="mini-card-overall" style="color:${rarityColor(card.rarity)}">${card.overall}</div>
-      <div class="mini-card-name">${card.name.split(' ')[0]}</div>
+      <div class="mini-card-name">${escapeHTML(card.name.split(' ')[0])}</div>
       <div style="font-size:0.5rem;color:var(--muted)">${card.position}</div>
     </div>`;
 }
@@ -660,7 +729,7 @@ function renderPriceTicker() {
     const cls = change > 0 ? 'up' : change < 0 ? 'down' : '';
     return `
       <div class="ticker-item">
-        <span class="ticker-name">${c.name.split(' ')[1] || c.name}</span>
+        <span class="ticker-name">${escapeHTML(c.name.split(' ')[1] || c.name)}</span>
         <span class="ticker-price">🪙${formatCoins(c.currentPrice)}</span>
         <span class="ticker-change ${cls}">${change > 0 ? '+' : ''}${change}%</span>
       </div>`;
@@ -699,7 +768,7 @@ function renderCollection() {
   if (cards.length === 0) {
     grid.innerHTML = '<div class="empty-state"><div class="empty-state-icon">🃏</div><div class="empty-state-text">No cards here yet!</div></div>';
   } else {
-    grid.innerHTML = cards.map((c) => buildCardHTML(c, { showSell: true })).join('');
+    grid.innerHTML = cards.map((c) => buildCardHTML(c, { showSell: true, collectionAccess: true })).join('');
   }
 }
 
@@ -868,13 +937,13 @@ function buyCard(id) {
 // ============================================================
 function openSellModal(id) {
   const card = state.collection.find((c) => c.id === id);
-  if (!card) return;
+  if (!card || card.custom) return;
   state.sellCardId = id;
   document.getElementById('sell-modal-card-info').innerHTML = `
     <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px;padding:12px;background:var(--bg);border-radius:10px;">
       <div style="font-size:2rem;">${card.emoji}</div>
       <div>
-        <div style="font-weight:800;">${card.name}</div>
+        <div style="font-weight:800;">${escapeHTML(card.name)}</div>
         <div style="font-size:0.8rem;color:var(--muted);">${card.position} · ${card.club}</div>
         <div style="font-size:0.8rem;color:${rarityColor(card.rarity)};text-transform:uppercase;font-weight:700;">${card.rarity}</div>
       </div>
@@ -915,7 +984,7 @@ function confirmSell() {
     return;
   }
   const card = state.collection.find((c) => c.id === state.sellCardId);
-  if (!card) return;
+  if (!card || card.custom) return;
 
   if (!confirmTeamCardRemoval([card.id])) return;
   removeCollectionCards([card.id]);
@@ -997,7 +1066,7 @@ function openTradeSelector(side) {
     side === 'yours' ? '📤 Select Your Cards to Offer' : '📥 Select Bot Cards to Request';
 
   if (side === 'yours') {
-    const available = state.collection.filter((c) => !state.yourTradeCards.find((t) => t.id === c.id));
+    const available = state.collection.filter((c) => !c.custom && !state.yourTradeCards.find((t) => t.id === c.id));
     grid.innerHTML = available.map((c) =>
       `<div onclick="addToTrade('yours',${c.id})">${buildCardHTML(c, {})}</div>`
     ).join('');
@@ -1018,7 +1087,7 @@ function addToTrade(side, id) {
       return;
     }
     const card = state.collection.find((c) => c.id === id);
-    if (card) state.yourTradeCards.push(card);
+    if (card && !card.custom) state.yourTradeCards.push(card);
   } else {
     if (state.botTradeCards.length >= 5) {
       showToast('Max 5 cards', 'warning');
@@ -1094,6 +1163,7 @@ function updateTradeValues() {
 }
 
 function proposeTrade() {
+  if (state.yourTradeCards.some((card) => card.custom || state.collection.find((owned) => owned.id === card.id)?.custom)) return;
   if (state.yourTradeCards.length === 0 && state.botTradeCards.length === 0) {
     showToast('❌ Add cards to trade first!', 'error');
     return;
@@ -1118,6 +1188,7 @@ function proposeTrade() {
 
   setTimeout(() => {
     if (accepted) {
+      if (state.yourTradeCards.some((card) => card.custom || state.collection.find((owned) => owned.id === card.id)?.custom)) return;
       state.yourTradeCards.forEach((c) => {
         removeCollectionCards([c.id]);
         bot.cards.push(c);
@@ -1150,9 +1221,102 @@ function clearTrade() {
   updateTradeSlots();
 }
 
+// The builder keeps an isolated draft until the core commits it.
+let customArtwork = null, customSelection = 0, customSubmitting = false;
+function openCustomCard() {
+  const dialog = document.getElementById('custom-card-dialog');
+  document.getElementById('custom-card-form').reset();
+  document.getElementById('custom-card-form').hidden = false;
+  document.getElementById('custom-success').hidden = true;
+  document.getElementById('custom-error').textContent = '';
+  document.getElementById('custom-art-status').textContent = '';
+  document.getElementById('custom-preview').hidden = true;
+  customArtwork = null; customSubmitting = false; customSelection++;
+  document.getElementById('custom-position').innerHTML = Object.keys(OVR_WEIGHTS).map(p => `<option value="${p}"${p === 'ST' ? ' selected' : ''}>${p}</option>`).join('');
+  document.getElementById('custom-stats').innerHTML = CUSTOM_STATS.map(key => `<div class="custom-stat"><label for="custom-${key}">${key[0].toUpperCase() + key.slice(1)}</label><button type="button" aria-label="Decrease ${key}" onclick="adjustCustomStat('${key}',-1)">−</button><input id="custom-${key}" type="number" min="50" max="85" step="1" value="50" oninput="updateCustomCard()"><button type="button" aria-label="Increase ${key}" onclick="adjustCustomStat('${key}',1)">+</button></div>`).join('');
+  updateCustomCard(); dialog.showModal();
+}
+function closeCustomCard() { customSelection++; document.getElementById('custom-card-dialog').close(); }
+function adjustCustomStat(key, change) {
+  const input = document.getElementById('custom-' + key);
+  input.value = Math.max(50, Math.min(85, (Number(input.value) || 50) + change)); updateCustomCard();
+}
+function customDraft() {
+  return { name: document.getElementById('custom-name').value, position: document.getElementById('custom-position').value,
+    artwork: customArtwork, ...Object.fromEntries(CUSTOM_STATS.map(key => [key, document.getElementById('custom-' + key).value === '' ? NaN : Number(document.getElementById('custom-' + key).value)])) };
+}
+function updateCustomCard() {
+  const draft = customDraft(), total = CUSTOM_STATS.reduce((sum, key) => sum + draft[key], 0);
+  const validStats = CUSTOM_STATS.every(key => Number.isInteger(draft[key]) && draft[key] >= 50 && draft[key] <= 85);
+  document.getElementById('custom-points').textContent = Number.isFinite(total) ? `Points left: ${400 - total}${total > 400 ? ' — lower a stat to stay within budget.' : ''}` : 'Enter a number for each stat.';
+  const ovr = validStats ? deriveOverall(draft, draft.position) : null;
+  document.getElementById('custom-ovr').textContent = `In-game OVR: ${ovr ?? '—'}`;
+  document.getElementById('custom-preview-values').textContent = `Game player: ${draft.name || 'Your player'} · OVR ${ovr ?? '—'}`;
+  const shortfall = CUSTOM_CARD_FEE - state.coins;
+  document.getElementById('custom-balance').textContent = shortfall > 0
+    ? `Cost: 250,000 coins. You have ${formatCoins(state.coins)} coins — ${formatCoins(shortfall)} more needed.`
+    : `Cost: 250,000 coins. Balance after: ${formatCoins(state.coins - CUSTOM_CARD_FEE)} coins.`;
+  document.getElementById('custom-submit').disabled = shortfall > 0;
+}
+async function selectCustomArtwork(input) {
+  const file = input.files[0]; if (!file) return;
+  const token = ++customSelection, error = document.getElementById('custom-art-status');
+  customArtwork = null; document.getElementById('custom-preview').hidden = true;
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 10 * 1024 * 1024) { error.textContent = 'Choose a JPEG, PNG or WebP smaller than 10 MB.'; return; }
+  error.textContent = 'Loading picture...';
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = reject; image.src = url; });
+    if (token !== customSelection || !document.getElementById('custom-card-dialog').open) return;
+    if (!image.naturalWidth || !image.naturalHeight || image.naturalWidth > 12000 || image.naturalHeight > 12000 || image.naturalWidth * image.naturalHeight > 40000000) throw new Error('dimensions');
+    const canvas = document.createElement('canvas');
+    let scale = Math.min(1, 1000 / Math.max(image.naturalWidth, image.naturalHeight));
+    let data;
+    for (let i = 0; i < 8; i++) {
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale)); canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+      data = canvas.toDataURL('image/webp', 0.8);
+      if (validCustomArtwork(data)) break;
+      scale *= 0.75;
+    }
+    if (!validCustomArtwork(data)) throw new Error('size');
+    customArtwork = data;
+    const preview = document.getElementById('custom-preview'); preview.src = data; preview.hidden = false; error.textContent = '';
+  } catch (e) { if (token === customSelection) error.textContent = 'Could not read that picture. Choose another JPEG, PNG or WebP.'; }
+  finally { URL.revokeObjectURL(url); }
+}
+function submitCustomCard(event) {
+  event.preventDefault(); if (customSubmitting) return;
+  const error = document.getElementById('custom-error'), draft = customDraft();
+  if (!customArtwork) { error.textContent = 'Choose a valid picture first.'; return; }
+  const validation = validateCustomCard(draft);
+  if (!validation.ok) { error.textContent = validation.error === 'Invalid stats' ? 'Use whole stats from 50 to 85 and no more than 400 total.' : validation.error === 'Invalid name' ? 'Enter a name of 1 to 40 characters. Leave out <, > and control characters.' : 'Choose a valid position.'; return; }
+  customSubmitting = true;
+  try { const ctx = _getAudioCtx(); if (ctx?.state === 'suspended') ctx.resume().catch(() => {}); } catch (e) {}
+  const result = createCustomCard(draft);
+  if (!result.ok) {
+    customSubmitting = false;
+    const failures = {
+      'Insufficient coins': `You need ${formatCoins(CUSTOM_CARD_FEE)} coins. Sell cards or play matches to earn enough, then try again.`,
+      'Artwork limit exceeded': 'This device is holding too much custom artwork. Try a smaller picture, then try again.',
+      'Could not save card': 'Browser storage is full or blocked. Free some space or allow storage for this site, then try again.'
+    };
+    error.textContent = failures[result.error] || `${result.error}. Check the card details and try again.`;
+    return;
+  }
+  updateCoinsDisplay(); renderCollection();
+  document.getElementById('custom-card-form').hidden = true;
+  document.getElementById('custom-success').hidden = false;
+  document.getElementById('custom-reveal').innerHTML = buildCardHTML(result.card, { onClick: 'event.stopPropagation()' });
+  const view = document.getElementById('custom-view'); view.onclick = () => { closeCustomCard(); showCardDetail(result.card.id); }; view.focus();
+  soundCoin();
+}
+
 // ============================================================
 // CARD DETAIL MODAL
 // ============================================================
+let cardModalReturnFocus = null;
 function showCardDetail(id) {
   const card =
     state.collection.find((c) => c.id === id) ||
@@ -1163,11 +1327,12 @@ function showCardDetail(id) {
   const inCollection = state.collection.find((c) => c.id === id);
   const inMarket = state.market.find((c) => c.id === id);
 
+  cardModalReturnFocus = document.activeElement;
   document.getElementById('card-modal-content').innerHTML = `
     <div style="display:flex;gap:20px;flex-wrap:wrap;">
       <div>${buildCardHTML(card, {})}</div>
       <div style="flex:1;min-width:200px;">
-        <div style="font-size:1.3rem;font-weight:900;margin-bottom:4px;">${card.name}</div>
+        <div class="card-detail-name" style="font-size:1.3rem;font-weight:900;margin-bottom:4px;">${escapeHTML(card.name)}</div>
         <div style="color:${rarityColor(card.rarity)};font-weight:700;text-transform:uppercase;margin-bottom:8px;">${card.rarity}</div>
         <div style="color:var(--muted);font-size:0.85rem;margin-bottom:16px;">${nationDisplay(card.nation)} ${card.club} · ${card.position}</div>
 
@@ -1186,16 +1351,19 @@ function showCardDetail(id) {
           Market Value: 🪙${formatCoins(card.currentPrice)}
         </div>
 
-        ${inCollection ? `<button class="btn btn-gold" onclick="closeCardModal();openSellModal(${card.id})">💰 Sell This Card</button>` : ''}
+        ${inCollection && !card.custom ? `<button class="btn btn-gold" onclick="closeCardModal();openSellModal(${card.id})">💰 Sell This Card</button>` : ''}
         ${inMarket ? `<button class="btn btn-primary" onclick="closeCardModal();buyCard(${card.id})">🛒 Buy for 🪙${formatCoins(card.listPrice)}</button>` : ''}
       </div>
     </div>`;
 
   document.getElementById('card-modal').classList.add('show');
+  document.querySelector('#card-modal .modal-close')?.focus();
 }
 
 function closeCardModal() {
   document.getElementById('card-modal').classList.remove('show');
+  cardModalReturnFocus?.focus?.();
+  cardModalReturnFocus = null;
 }
 
 // ============================================================
@@ -1367,6 +1535,13 @@ if (typeof globalThis.__FUTCARD_TEST_HOOK__ === 'function') {
     saveState,
     buildSaveData,
     normalizeCard,
+    validateCustomCard,
+    createCustomCard,
+    buildCardHTML,
+    showCardDetail,
+    confirmSell,
+    confirmNewGame,
+    proposeTrade,
     weightedRarity,
     PACK_CONFIG,
     PLAYER_TEMPLATES,
